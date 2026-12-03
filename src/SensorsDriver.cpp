@@ -6,7 +6,8 @@
 #include "../lib/BmpDriver.h"
 #include "../lib/RfidDriver.h"
 
-static const uint32_t RFID_INTERVAL_MS = 100;
+// Varredura rápida (30 ms) para detectar a tag mesmo com o trator em movimento
+static const uint32_t RFID_INTERVAL_MS = 30;
 
 static uint32_t lastRfidMs = 0;
 
@@ -29,7 +30,7 @@ bool SensorsDriver_Update() {
   Dht22Driver_Update();
   BmpDriver_Update();
 
-  // RFID: a cada 100 ms
+  // RFID: máquina de estados não-bloqueante
   uint32_t now = millis();
   if (now - lastRfidMs >= RFID_INTERVAL_MS) {
     lastRfidMs = now;

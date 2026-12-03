@@ -33,9 +33,11 @@ bool Fusion_BuildTelemetry(const SensorsData& s, char* out, size_t outSize) {
   if (s.gps.fix) {
     gps["lat"] = s.gps.lat;
     gps["lng"] = s.gps.lon;
+
   } else {
     gps["lat"] = nullptr;
     gps["lng"] = nullptr;
+
   }
 
   // ----- RFID -----

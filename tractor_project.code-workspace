@@ -1,0 +1,16 @@
+{
+	"folders": [
+		{
+			"path": "../tractor_project"
+		},
+		{
+			"name": "fagner",
+			"path": "../fagner"
+		},
+		{
+			"name": "robo_fazendeiro",
+			"path": "."
+		}
+	],
+    "settings": {}
+}
