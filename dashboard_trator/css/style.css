@@ -1,0 +1,391 @@
+    :root {
+      --bg-page: #0f1012;
+      --bg-frame: #16181c;
+      --bg-card: #1d2026;
+      --border-main: #a1a1aa;
+      --border-subtle: #3f4451;
+      --text-primary: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --accent-green: #22c55e;
+      --accent-amber: #f59e0b;
+      --accent-red: #ef4444;
+      --accent-blue: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg-page);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    /* Barra superior de conexão MQTT */
+    .toolbar {
+      width: 100%;
+      max-width: 1180px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+      padding: 10px 16px;
+      background: var(--bg-frame);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+    }
+
+    .conn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .conn-group label {
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+    }
+
+    .conn-group input {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      width: 210px;
+    }
+
+    button {
+      background: #272b33;
+      color: var(--text-primary);
+      border: 1px solid var(--border-subtle);
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    button:hover {
+      background: #323742;
+      border-color: var(--border-main);
+    }
+
+    button.primary {
+      background: #166534;
+      border-color: #22c55e;
+    }
+
+    button.primary:hover {
+      background: #15803d;
+    }
+
+    /* Badge de Status / Dados Obsoletos */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--text-secondary);
+    }
+
+    .status-pill.live {
+      border-color: rgba(34, 197, 94, 0.5);
+      color: #86efac;
+    }
+    .status-pill.live .status-dot {
+      background: var(--accent-green);
+      box-shadow: 0 0 8px var(--accent-green);
+    }
+
+    .status-pill.stale {
+      border-color: rgba(245, 158, 11, 0.7);
+      background: rgba(245, 158, 11, 0.12);
+      color: #fcd34d;
+    }
+    .status-pill.stale .status-dot {
+      background: var(--accent-amber);
+      box-shadow: 0 0 8px var(--accent-amber);
+    }
+
+    .status-pill.offline {
+      border-color: rgba(239, 68, 68, 0.6);
+      background: rgba(239, 68, 68, 0.12);
+      color: #fca5a5;
+    }
+    .status-pill.offline .status-dot {
+      background: var(--accent-red);
+    }
+
+    /* Moldura Principal (baseada no wireframe) */
+    .main-frame {
+      width: 100%;
+      max-width: 1180px;
+      background: var(--bg-frame);
+      border: 2px solid var(--border-main);
+      border-radius: 28px;
+      padding: 24px 28px 28px;
+      transition: border-color 0.3s;
+    }
+
+    .main-frame.stale-warning {
+      border-color: var(--accent-amber);
+    }
+
+    .frame-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+
+    .frame-title {
+      font-size: 1.35rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      text-transform: lowercase;
+      color: var(--text-primary);
+    }
+
+    .stale-banner {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      background: rgba(245, 158, 11, 0.15);
+      border: 1px solid var(--accent-amber);
+      color: #fde68a;
+      padding: 6px 14px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+
+    .stale-banner.visible {
+      display: inline-flex;
+    }
+
+    /* Grid 2 Colunas: Esquerda (Sensores) | Direita (Mapa + Coords/Altitude) */
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.18fr;
+      gap: 24px;
+      align-items: stretch;
+    }
+
+    /* Coluna Esquerda: Painel de Sensoriamento */
+    .sensors-panel {
+      border: 2px solid var(--border-main);
+      border-radius: 24px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      background: rgba(255, 255, 255, 0.01);
+    }
+
+    .data-pill {
+      border: 1.5px solid var(--border-main);
+      border-radius: 14px;
+      padding: 16px 20px;
+      background: var(--bg-card);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      transition: opacity 0.3s, border-color 0.3s;
+    }
+
+    .stale-mode .data-pill {
+      opacity: 0.65;
+      border-color: rgba(245, 158, 11, 0.55);
+    }
+
+    .pill-label {
+      font-size: 1.05rem;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    .pill-value-group {
+      text-align: right;
+    }
+
+    .pill-value {
+      font-size: 1.45rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+
+    .pill-sub {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    /* Coluna Direita: Mapa + Coordenadas + Altitude */
+    .location-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .map-card {
+      border: 2px solid var(--border-main);
+      border-radius: 24px;
+      overflow: hidden;
+      position: relative;
+      height: 330px;
+      background: #111317;
+    }
+
+    .map-overlay-top {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      right: 14px;
+      z-index: 1000;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .map-title-badge {
+      background: rgba(22, 24, 28, 0.88);
+      backdrop-filter: blur(6px);
+      border: 1px solid var(--border-subtle);
+      padding: 6px 14px;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .map-controls {
+      display: flex;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .map-controls button {
+      background: rgba(22, 24, 28, 0.9);
+      backdrop-filter: blur(6px);
+      padding: 5px 10px;
+      font-size: 0.78rem;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Bolinha do Trator no Mapa */
+    .tractor-dot-wrapper {
+      position: relative;
+      width: 24px;
+      height: 24px;
+    }
+
+    .tractor-dot-core {
+      position: absolute;
+      top: 5px;
+      left: 5px;
+      width: 14px;
+      height: 14px;
+      background: #22c55e;
+      border: 2.5px solid #ffffff;
+      border-radius: 50%;
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.9);
+    }
+
+    .tractor-dot-pulse {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: rgba(34, 197, 94, 0.35);
+      animation: pulse-ring 1.8s infinite ease-out;
+    }
+
+    .tractor-dot-wrapper.stale .tractor-dot-core {
+      background: #f59e0b;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.9);
+    }
+    .tractor-dot-wrapper.stale .tractor-dot-pulse {
+      background: rgba(245, 158, 11, 0.3);
+    }
+
+    @keyframes pulse-ring {
+      0% { transform: scale(0.7); opacity: 0.9; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+
+    @media (max-width: 860px) {
+      .dashboard-grid {
+        grid-template-columns: 1fr;
+      }
+      .map-card {
+        height: 290px;
+      }
+    }
+  
+    /* ---- Extras da versão modular ---- */
+    .pill-value.text { font-size: 1.15rem; }
+
+    .debug-box {
+      width: 100%;
+      max-width: 1180px;
+      margin-top: 14px;
+      background: var(--bg-frame);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      padding: 10px 16px;
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+    }
+    .debug-box summary { cursor: pointer; font-weight: 500; }
+    .debug-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+    .debug-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .log-count { font-size: 0.78rem; color: var(--text-secondary); }
+    .debug-box pre {
+      margin-top: 8px;
+      max-height: 220px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.75rem;
+      color: #cbd5e1;
+    }
+    .leaflet-container { background: #111317; font-family: inherit; }

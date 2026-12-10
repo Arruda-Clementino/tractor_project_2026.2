@@ -1,0 +1,52 @@
+DASHBOARD DO TRATOR
+===================
+
+COMO USAR
+  Windows : dê dois cliques em  INICIAR.bat
+  Linux   : ./iniciar.sh   (ou:  python3 servidor.py)
+  O navegador abre sozinho em http://localhost:8080
+  Para fechar: Ctrl+C na janela preta.
+
+  NÃO abra o index.html direto: ele precisa do servidor.py.
+  Precisa de Python 3 instalado (o PlatformIO já instala um).
+
+CONFIGURAÇÃO  ->  config.json   (salvou? reinicie o servidor.py)
+  broker.host / broker.port   broker MQTT (porta TCP 1883, igual ao ESP32)
+  broker.user / password      se o broker tiver login
+  http_port                   porta da página (padrão 8080)
+  stale_after_ms              ms sem dados até mostrar "Dados obsoletos"
+  map.initial / map.zoom      posição do mapa antes do primeiro fix do GPS
+  topics                      tópico -> parser (merge, dht, bmp, gps, rfid, status)
+  rfid_tags                   UID da tag -> nome do implemento (o Mega só manda o UID)
+
+ARQUIVOS
+  config.json        <- você mexe aqui
+  servidor.py        ponte MQTT 1883 -> navegador (não precisa mexer)
+  index.html         tela
+  css/style.css      visual
+  js/config.js       nomes de campos do JSON e provedores do mapa
+  js/parsers.js      interpreta cada mensagem
+  js/router.js       tópico -> parser
+  js/store.js        estado atual
+  js/ui.js           escreve na tela
+  js/map.js          mapa (Leaflet)
+  js/mqtt-client.js  recebe os dados do servidor.py
+  js/app.js          liga tudo
+
+FORMATO DO JSON ESPERADO (Fusion.cpp do Mega)
+  {"dht":{"temp","umid"},"bmp":{"pressao","temp"},"gps":{"lat","lng","alt_m","speed_kmh"},"rfid":{"uid"}}
+  Sem fix: lat/lng vêm null; o mapa mantém a última posição.
+
+SALVAR MENSAGENS
+  Em "Mensagens recebidas (depuração)", o botão "Salvar .txt" baixa todas as
+  mensagens recebidas desde que a página abriu (até 5000), com data/hora, tópico
+  e JSON completo. "Limpar" zera o histórico.
+
+SE UM VALOR FICAR EM "--"
+  Abra "Mensagens recebidas (depuração)" no rodapé da página, veja o nome do
+  campo que chegou e acrescente em js/config.js, na lista "fields".
+
+OBSERVAÇÕES
+  - Leaflet (mapa) é carregado da internet (unpkg.com); o PC precisa de internet.
+  - broker.hivemq.com é público: troque o prefixo "trator/" por algo único
+    (no config.json e no Config.h do ESP32) para ninguém mais ler/escrever.

@@ -1,0 +1,48 @@
+{
+  "broker": {
+    "host": "broker.hivemq.com",
+    "port": 1883,
+    "user": "",
+    "password": "",
+    "client_id_prefix": "Dashboard_Trator_"
+  },
+  "http_port": 8080,
+  "stale_after_ms": 5000,
+  "map": {
+    "initial": [
+      -7.230712,
+      -35.881124
+    ],
+    "zoom": 18
+  },
+  "topics": [
+    {
+      "topic": "trator/merge",
+      "parser": "merge"
+    },
+    {
+      "topic": "trator/sensor/dht",
+      "parser": "dht"
+    },
+    {
+      "topic": "trator/sensor/bmp",
+      "parser": "bmp"
+    },
+    {
+      "topic": "trator/sensor/gps",
+      "parser": "gps"
+    },
+    {
+      "topic": "trator/sensor/rfid",
+      "parser": "rfid"
+    },
+    {
+      "topic": "trator/status",
+      "parser": "status"
+    }
+  ],
+  "rfid_tags": {
+    "E6 FF EF 73": "Roçadeira",
+    "F3 6E 79 2D": "Adubadora"
+  }
+}

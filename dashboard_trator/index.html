@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard — Telemetria do Trator</title>
+
+  <!-- Bibliotecas externas (versões fixas) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <!-- Barra de conexão -->
+  <div class="toolbar">
+    <div class="conn-group">
+      <label for="brokerUrl">Broker (TCP):</label>
+      <input id="brokerUrl" type="text" readonly title="Altere em config.json" />
+      <button id="btnConnect" class="primary">Conectar</button>
+    </div>
+
+    <div id="statusPill" class="status-pill">
+      <span class="status-dot"></span>
+      <span id="statusText">Aguardando conexão</span>
+    </div>
+  </div>
+
+  <main id="mainFrame" class="main-frame">
+    <div class="frame-header">
+      <h1 class="frame-title">sensoriamento</h1>
+      <div id="staleBanner" class="stale-banner">
+        <span>⚠ <span id="staleMsg">Dados obsoletos</span></span>
+      </div>
+    </div>
+
+    <div class="dashboard-grid">
+      <!-- ESQUERDA: sensores -->
+      <section class="sensors-panel">
+        <div class="data-pill">
+          <span class="pill-label">temperatura</span>
+          <div class="pill-value-group">
+            <span id="valTemp" class="pill-value">-- °C</span>
+            <span id="subTempBmp" class="pill-sub">BMP280: -- °C</span>
+          </div>
+        </div>
+
+        <div class="data-pill">
+          <span class="pill-label">umidade</span>
+          <div class="pill-value-group"><span id="valHumidity" class="pill-value">-- %</span></div>
+        </div>
+
+        <div class="data-pill">
+          <span class="pill-label">pressão:</span>
+          <div class="pill-value-group"><span id="valPressure" class="pill-value">-- hPa</span></div>
+        </div>
+
+        <div class="data-pill">
+          <span class="pill-label">velocidade km/h:</span>
+          <div class="pill-value-group"><span id="valSpeed" class="pill-value">-- km/h</span></div>
+        </div>
+
+        <div class="data-pill">
+          <span class="pill-label">engate (RFID)</span>
+          <div class="pill-value-group"><span id="valEngate" class="pill-value text">--</span></div>
+        </div>
+      </section>
+
+      <!-- DIREITA: mapa + coordenadas + altitude -->
+      <section class="location-column">
+        <div class="map-card">
+          <div class="map-overlay-top">
+            <div class="map-title-badge">localização no mapa</div>
+            <div class="map-controls">
+              <button id="btnLayer">Satélite</button>
+              <button id="btnCenter">Centralizar</button>
+            </div>
+          </div>
+          <div id="map"></div>
+        </div>
+
+        <div class="data-pill">
+          <span class="pill-label">coordenadas:</span>
+          <div class="pill-value-group">
+            <span id="valCoords" class="pill-value text">--, --</span>
+            <span id="subGpsSats" class="pill-sub">Satélites: --</span>
+          </div>
+        </div>
+
+        <div class="data-pill">
+          <span class="pill-label">altitude</span>
+          <div class="pill-value-group"><span id="valAltitude" class="pill-value">-- m</span></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Depuração: mostra o que está chegando do broker -->
+  <details class="debug-box">
+    <summary>Mensagens recebidas (depuração)</summary>
+    <div class="debug-actions">
+      <button id="btnSaveLog" type="button" class="primary">Salvar .txt</button>
+      <button id="btnClearLog" type="button">Limpar</button>
+      <span id="logCount" class="log-count">0 mensagens</span>
+    </div>
+    <pre id="debugLog">Nenhuma mensagem ainda.</pre>
+  </details>
+
+  <!-- Ordem importa: cada arquivo usa os anteriores -->
+  <script src="js/config.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/parsers.js"></script>
+  <script src="js/router.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/mqtt-client.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
