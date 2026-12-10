@@ -23,12 +23,12 @@ struct Dht22Data {
   float  humidity_pct;
 };
 
-// ---------- BMP280 ----------
-struct Bmp280Data {
-  bool   valid;         // false se o sensor não foi achado ou a leitura falhou
-  float  temp_c;
-  float  pressure_hpa;
-};
+// // ---------- BMP280 ----------
+// struct Bmp280Data {
+//     bool valid;
+//     float temp_c;
+//     float pressure_hpa;
+// };
 
 // ---------- RFID (implementos) ----------
 enum ImplementoTipo {
@@ -50,6 +50,6 @@ struct RfidData {
 struct SensorsData {
   GpsData    gps;
   Dht22Data  dht;
-  Bmp280Data bmp;
+//   Bmp280Data bmp;
   RfidData   rfid;
 };

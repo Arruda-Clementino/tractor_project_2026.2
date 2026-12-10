@@ -50,7 +50,7 @@ void loop() {
   // 1. MOVER: roda o PID quando o Timer3 sinaliza (50 ms)
   Motion_Loop();
 
-  // 2. LER SENSORES: GPS todo ciclo, RFID a cada 100 ms, DHT/BMP no próprio intervalo
+  // 2. LER SENSORES: GPS todo ciclo, RFID todo ciclo (não bloqueante), DHT/BMP no próprio intervalo
   if (SensorsDriver_Update()) {
     envioImediato = true;    // tag RFID nova: envia o JSON atualizado imediatamente
     Beep_Start();            // bip curto de confirmação

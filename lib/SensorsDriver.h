@@ -9,9 +9,9 @@ void SensorsDriver_Init();
 // Atualiza todos os sensores. Chamar em TODO ciclo do loop(), sem delay.
 // Cada sensor respeita o próprio intervalo internamente:
 //   GPS   -> todo ciclo (esvazia a serial)
-//   RFID  -> a cada 100 ms
+//   RFID  -> todo ciclo (máquina de estados; o driver controla o intervalo)
 //   DHT22 -> a cada 2000 ms
-//   BMP   -> a cada 1000 ms
+//   BMP   -> a cada 500 ms (25 ms até a 1ª leitura)
 // Retorna true quando uma tag RFID NOVA foi lida neste ciclo
 // (use para publicar o evento de engate na hora).
 bool SensorsDriver_Update();

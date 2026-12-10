@@ -14,11 +14,11 @@
 // ---------- DHT22 (1 fio) ----------
 #define DHT22_PIN     2
 
-// ---------- BMP280 (SPI por software) ----------
-#define PIN_BMP_CS    24   // CSB
-#define PIN_BMP_SCK   26   // SCL / SCK
-#define PIN_BMP_MOSI  28   // SDA / SDI
-#define PIN_BMP_MISO  30   // SDO
+// // ---------- BMP280 (SPI por software) ----------
+// #define PIN_BMP_CS    24   // CSB
+// #define PIN_BMP_SCK   26   // SCL / SCK
+// #define PIN_BMP_MOSI  28   // SDA / SDI
+// #define PIN_BMP_MISO  30   // SDO
 
 // ---------- RFID RC522 (SPI por software) ----------
 #define PIN_RFID_SS   9    // SDA (SS)

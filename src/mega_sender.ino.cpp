@@ -13,13 +13,15 @@ void enviarTelemetria() {
   dht["temp"] = 25.3;
   dht["umid"] = 60.1;
 
-  JsonObject bmp = doc["bmp"].to<JsonObject>();
-  bmp["pressao"] = 1013.2;
-  bmp["temp"]    = 24.8;
+//   JsonObject bmp = doc["bmp"].to<JsonObject>();
+//   bmp["pressao"] = 1013.2;
+//   bmp["temp"]    = 24.8;
 
   JsonObject gps = doc["gps"].to<JsonObject>();
   gps["lat"] = -23.550520;
   gps["lng"] = -46.633308;
+  gps["alt_m"]     = 760.4;
+  gps["speed_kmh"] = 12.6;
 
   JsonObject rfid = doc["rfid"].to<JsonObject>();
   rfid["uid"] = "";   // preencha quando ler um cartão

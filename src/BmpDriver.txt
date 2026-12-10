@@ -1,0 +1,354 @@
+// ---------------------------------------------------------------
+// BmpDriver.cpp - BMP280 / BME280 sem biblioteca, com AUTODETECCAO
+// do barramento:
+//
+//   1) SPI software (bit-bang) nos pinos do Pinout.h  (modulo de 6 pinos)
+//   2) I2C no endereco 0x76                           (modulo de 4 pinos)
+//   3) I2C no endereco 0x77
+//
+// Por que mudou:
+//  - Antes o driver so tentava SPI. Se o modulo estiver ligado em I2C
+//    (ou for um modulo de 4 pinos, que SO tem I2C) o chip nunca responde
+//    e o JSON sai com "bmp": {null, null} para sempre.
+//  - A init antiga gastava ~75 ms por tentativa e so repetia a cada 5 s;
+//    com 5 falhas seguidas (5 s) + 5 s de espera, o 1o dado demorava
+//    10 s ou mais. Agora a init e curta (<~30 ms), tenta de novo a cada
+//    500 ms e o 1o dado sai em poucas dezenas de ms.
+//  - Uma leitura ruim isolada nao zera mais o JSON: o ultimo valor
+//    bom e mantido por BMP_STALE_MS.
+//  - Calibracao e lida 2x e comparada (protege contra ruido no SPI
+//    por jumper longo, que gerava coeficientes errados e leituras
+//    "implausiveis" para sempre).
+//
+// Pinos SPI (Pinout.h): CS=24, SCK=26, MOSI=28 (SDA/SDI), MISO=30 (SDO)
+// Pinos I2C: SDA=20, SCL=21 (o Wire ja e iniciado em Motion_Init())
+// ---------------------------------------------------------------
+#include <Arduino.h>
+#include <Wire.h>
+
+#include "../lib/BmpDriver.h"
+#include "../lib/Pinout.h"
+
+#ifndef BMP_DEBUG
+  #define BMP_DEBUG 1          // 1 = imprime diagnostico na Serial (USB)
+#endif
+
+static const uint32_t BMP_READ_INTERVAL_MS   = 500;   // leitura normal
+static const uint32_t BMP_WARMUP_INTERVAL_MS = 25;    // ate a 1a leitura valida
+static const uint32_t BMP_WARMUP_TIMEOUT_MS  = 400;   // "nao pronto" alem disso = falha
+static const uint32_t BMP_RETRY_INTERVAL_MS  = 500;   // nova tentativa de init
+static const uint32_t BMP_STALE_MS           = 5000;  // dado mais velho que isso vira null
+static const uint8_t  BMP_MAX_FAILS          = 3;     // falhas seguidas -> reinicia o sensor
+
+// Registradores
+#define REG_CALIB     0x88     // 24 bytes de calibracao (0x88..0x9F)
+#define REG_ID        0xD0
+#define REG_RESET     0xE0
+#define REG_CTRL_MEAS 0xF4
+#define REG_CONFIG    0xF5
+#define REG_PRESS_MSB 0xF7     // press[3] + temp[3]
+
+// Barramento em uso
+enum BmpBus : uint8_t { BUS_SPI = 0, BUS_I2C_76, BUS_I2C_77, BUS_COUNT };
+
+// ---------- estado ----------
+static Bmp280Data data;
+static bool       sensorOk    = false;
+static uint8_t    bus         = BUS_SPI;
+static uint8_t    i2cAddr     = 0x76;
+static bool       gotFirst    = false;   // ja teve leitura valida desde o ultimo init?
+static uint32_t   lastReadMs  = 0;
+static uint32_t   lastTryMs   = 0;
+static uint32_t   lastGoodMs  = 0;
+static uint32_t   configMs    = 0;       // quando o sensor foi configurado
+static uint8_t    failCount   = 0;
+static uint16_t   tryCount    = 0;       // so para limitar o spam de debug
+
+// Coeficientes de calibracao
+static uint16_t dig_T1;  static int16_t dig_T2, dig_T3;
+static uint16_t dig_P1;  static int16_t dig_P2, dig_P3, dig_P4, dig_P5,
+                                        dig_P6, dig_P7, dig_P8, dig_P9;
+static int32_t  t_fine;
+
+// ---------------------------------------------------------------
+// SPI software, modo 0 (SCK parado em LOW), MSB primeiro
+// ---------------------------------------------------------------
+static uint8_t spiByte(uint8_t out) {
+  uint8_t in = 0;
+  for (uint8_t i = 0; i < 8; i++) {
+    digitalWrite(PIN_BMP_MOSI, (out & 0x80) ? HIGH : LOW);
+    out <<= 1;
+    digitalWrite(PIN_BMP_SCK, HIGH);
+    in = (uint8_t)((in << 1) | (digitalRead(PIN_BMP_MISO) ? 1 : 0));
+    digitalWrite(PIN_BMP_SCK, LOW);
+  }
+  return in;
+}
+
+// ---------------------------------------------------------------
+// Acesso a registradores (SPI ou I2C, conforme `bus`)
+// Retorna false se o barramento nao respondeu (buf fica 0xFF).
+// ---------------------------------------------------------------
+static bool readRegs(uint8_t reg, uint8_t* buf, uint8_t len) {
+  if (bus == BUS_SPI) {
+    digitalWrite(PIN_BMP_CS, LOW);
+    spiByte(reg | 0x80);                       // bit 7 = 1 -> leitura
+    for (uint8_t i = 0; i < len; i++) buf[i] = spiByte(0x00);
+    digitalWrite(PIN_BMP_CS, HIGH);
+    return true;
+  }
+
+  Wire.beginTransmission(i2cAddr);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) == 0 &&
+      Wire.requestFrom(i2cAddr, len) == len) {
+    for (uint8_t i = 0; i < len; i++) buf[i] = Wire.read();
+    return true;
+  }
+  while (Wire.available()) Wire.read();         // limpa qualquer sobra
+  for (uint8_t i = 0; i < len; i++) buf[i] = 0xFF;
+  return false;
+}
+
+static uint8_t readReg8(uint8_t reg) {
+  uint8_t v = 0xFF;
+  readRegs(reg, &v, 1);
+  return v;
+}
+
+static void writeReg8(uint8_t reg, uint8_t val) {
+  if (bus == BUS_SPI) {
+    digitalWrite(PIN_BMP_CS, LOW);
+    spiByte(reg & 0x7F);                       // bit 7 = 0 -> escrita
+    spiByte(val);
+    digitalWrite(PIN_BMP_CS, HIGH);
+  } else {
+    Wire.beginTransmission(i2cAddr);
+    Wire.write(reg);
+    Wire.write(val);
+    Wire.endTransmission();
+  }
+}
+
+static inline bool idOk(uint8_t id) {
+  return id == 0x56 || id == 0x57 || id == 0x58 || id == 0x60;   // BMP280 / BME280
+}
+
+// ---------------------------------------------------------------
+// Tenta achar o sensor em UM barramento. Retorna o chip ID (0 = nada).
+// ---------------------------------------------------------------
+static uint8_t probeBus(uint8_t b) {
+  bus = b;
+  if (b == BUS_I2C_76) i2cAddr = 0x76;
+  if (b == BUS_I2C_77) i2cAddr = 0x77;
+
+  writeReg8(REG_RESET, 0xB6);                  // soft reset
+  delay(5);                                    // datasheet: 2 ms de start-up
+
+  uint8_t id = 0x00;
+  for (uint8_t i = 0; i < 3; i++) {            // o 1o acesso pode vir sujo
+    id = readReg8(REG_ID);
+    if (idOk(id)) return id;
+    delay(1);
+  }
+  return 0x00;
+}
+
+// Le a calibracao 2x e so aceita se as duas leituras forem iguais.
+static bool readCalibration() {
+  uint8_t a[24], b[24];
+  for (uint8_t tries = 0; tries < 3; tries++) {
+    readRegs(REG_CALIB, a, 24);
+    readRegs(REG_CALIB, b, 24);
+    if (memcmp(a, b, 24) != 0) continue;
+
+    dig_T1 = (uint16_t)(a[1]  << 8 | a[0]);
+    dig_T2 = (int16_t) (a[3]  << 8 | a[2]);
+    dig_T3 = (int16_t) (a[5]  << 8 | a[4]);
+    dig_P1 = (uint16_t)(a[7]  << 8 | a[6]);
+    dig_P2 = (int16_t) (a[9]  << 8 | a[8]);
+    dig_P3 = (int16_t) (a[11] << 8 | a[10]);
+    dig_P4 = (int16_t) (a[13] << 8 | a[12]);
+    dig_P5 = (int16_t) (a[15] << 8 | a[14]);
+    dig_P6 = (int16_t) (a[17] << 8 | a[16]);
+    dig_P7 = (int16_t) (a[19] << 8 | a[18]);
+    dig_P8 = (int16_t) (a[21] << 8 | a[20]);
+    dig_P9 = (int16_t) (a[23] << 8 | a[22]);
+
+    return !(dig_T1 == 0 || dig_T1 == 0xFFFF || dig_P1 == 0 || dig_P1 == 0xFFFF);
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------
+// Inicializacao (retorna true se achou e configurou o sensor)
+// ---------------------------------------------------------------
+static bool bmpBegin() {
+  // Pinos do SPI sempre prontos (CS em HIGH = sensor nao selecionado)
+  pinMode(PIN_BMP_CS,   OUTPUT);
+  pinMode(PIN_BMP_SCK,  OUTPUT);
+  pinMode(PIN_BMP_MOSI, OUTPUT);
+  pinMode(PIN_BMP_MISO, INPUT);
+  digitalWrite(PIN_BMP_CS,   HIGH);
+  digitalWrite(PIN_BMP_SCK,  LOW);
+  digitalWrite(PIN_BMP_MOSI, LOW);
+
+  // Comeca pelo barramento que funcionou da ultima vez
+  uint8_t first = bus;
+  uint8_t id    = 0x00;
+  uint8_t found = 0xFF;
+  for (uint8_t n = 0; n < BUS_COUNT && found == 0xFF; n++) {
+    uint8_t b = (uint8_t)((first + n) % BUS_COUNT);
+    id = probeBus(b);
+    if (id) found = b;
+  }
+
+  if (found == 0xFF) {
+#if BMP_DEBUG
+    if (tryCount == 0 || tryCount % 20 == 0) {   // ~ a cada 10 s, sem spam
+      Serial.println(F("[BMP] nao achei o sensor em SPI nem em I2C (0x76/0x77)."));
+      Serial.println(F("[BMP] confira 3V3, GND e a fiacao: SPI = CSB/SCL/SDA/SDO nos pinos 24/26/28/30;"));
+      Serial.println(F("[BMP]                              I2C = SDA/SCL nos pinos 20/21."));
+    }
+#endif
+    tryCount++;
+    return false;
+  }
+  bus = found;
+
+  if (!readCalibration()) {
+#if BMP_DEBUG
+    Serial.println(F("[BMP] calibracao invalida/instavel (ruido no barramento?)"));
+#endif
+    tryCount++;
+    return false;
+  }
+
+  // filtro IIR x4, standby 0,5 ms
+  writeReg8(REG_CONFIG,    0x08);
+  // temp x2, pressao x4, modo normal (conversao ~17 ms)
+  writeReg8(REG_CTRL_MEAS, 0x4F);
+  configMs = millis();
+
+#if BMP_DEBUG
+  Serial.print(F("[BMP] sensor OK via "));
+  if (bus == BUS_SPI) Serial.print(F("SPI"));
+  else { Serial.print(F("I2C 0x")); Serial.print(i2cAddr, HEX); }
+  Serial.print(F(", chip ID = 0x"));
+  Serial.println(id, HEX);
+#endif
+  tryCount = 0;
+  return true;
+}
+
+// ---------------------------------------------------------------
+// Compensacao (formulas inteiras do datasheet Bosch BMP280)
+// ---------------------------------------------------------------
+static float compensateTemp(int32_t adc_T) {
+  int32_t var1 = ((((adc_T >> 3) - ((int32_t)dig_T1 << 1))) * (int32_t)dig_T2) >> 11;
+  int32_t d    = (adc_T >> 4) - (int32_t)dig_T1;
+  int32_t var2 = (((d * d) >> 12) * (int32_t)dig_T3) >> 14;
+  t_fine = var1 + var2;
+  return ((t_fine * 5 + 128) >> 8) / 100.0f;           // graus C
+}
+
+static float compensatePress(int32_t adc_P) {
+  int64_t var1 = (int64_t)t_fine - 128000;
+  int64_t var2 = var1 * var1 * (int64_t)dig_P6;
+  var2 = var2 + ((var1 * (int64_t)dig_P5) << 17);
+  var2 = var2 + (((int64_t)dig_P4) << 35);
+  var1 = ((var1 * var1 * (int64_t)dig_P3) >> 8) + ((var1 * (int64_t)dig_P2) << 12);
+  var1 = (((((int64_t)1) << 47) + var1) * (int64_t)dig_P1) >> 33;
+  if (var1 == 0) return NAN;
+
+  int64_t p = 1048576 - adc_P;
+  p = (((p << 31) - var2) * 3125) / var1;
+  var1 = (((int64_t)dig_P9) * (p >> 13) * (p >> 13)) >> 25;
+  var2 = (((int64_t)dig_P8) * p) >> 19;
+  p = ((p + var1 + var2) >> 8) + (((int64_t)dig_P7) << 4);
+  return (float)p / 256.0f / 100.0f;                   // Pa (Q24.8) -> hPa
+}
+
+// ---------------------------------------------------------------
+// API publica
+// ---------------------------------------------------------------
+void BmpDriver_Init() {
+  data.valid        = false;
+  data.temp_c       = 0.0f;
+  data.pressure_hpa = 0.0f;
+
+  failCount  = 0;
+  gotFirst   = false;
+  tryCount   = 0;
+  sensorOk   = bmpBegin();
+  lastTryMs  = millis();
+  lastReadMs = millis();
+}
+
+void BmpDriver_Update() {
+  uint32_t now = millis();
+
+  // Sensor nao achado: tenta de novo a cada 500 ms (init curta, nao trava o loop)
+  if (!sensorOk) {
+    if (now - lastTryMs < BMP_RETRY_INTERVAL_MS) return;
+    lastTryMs = now;
+    sensorOk  = bmpBegin();
+    if (!sensorOk) return;
+    failCount  = 0;
+    gotFirst   = false;
+    lastReadMs = now;
+    return;
+  }
+
+  // Ate a 1a leitura valida, consulta rapido; depois no ritmo normal
+  uint32_t interval = gotFirst ? BMP_READ_INTERVAL_MS : BMP_WARMUP_INTERVAL_MS;
+  if (now - lastReadMs < interval) return;
+  lastReadMs = now;
+
+  uint8_t raw[6];
+  bool busOk = readRegs(REG_PRESS_MSB, raw, 6);
+
+  int32_t adc_P = ((int32_t)raw[0] << 12) | ((int32_t)raw[1] << 4) | (raw[2] >> 4);
+  int32_t adc_T = ((int32_t)raw[3] << 12) | ((int32_t)raw[4] << 4) | (raw[5] >> 4);
+
+  // 0x80000 = medicao pulada / ainda nao pronta (normal logo apos configurar)
+  bool notReady = busOk && (adc_T == 0x80000 || adc_P == 0x80000);
+  if (notReady && (now - configMs) < BMP_WARMUP_TIMEOUT_MS) return;
+
+  float t = NAN, p = NAN;
+  // 0xFFFFF = barramento sem resposta
+  if (busOk && !notReady &&
+      adc_T != 0xFFFFF && adc_P != 0xFFFFF) {
+    t = compensateTemp(adc_T);
+    p = compensatePress(adc_P);
+  }
+
+  bool ok = !isnan(t) && !isnan(p) &&
+            t > -40.0f && t < 85.0f &&
+            p > 300.0f && p < 1100.0f;
+
+  if (!ok) {
+    if (++failCount >= BMP_MAX_FAILS) {      // sensor travou/desconectou: reinicia
+#if BMP_DEBUG
+      Serial.println(F("[BMP] leituras invalidas, reiniciando sensor"));
+#endif
+      sensorOk  = false;
+      lastTryMs = now - BMP_RETRY_INTERVAL_MS;   // tenta ja no proximo ciclo
+    }
+    return;                                  // mantem o ultimo valor bom (ate BMP_STALE_MS)
+  }
+
+  failCount         = 0;
+  gotFirst          = true;
+  lastGoodMs        = now;
+  data.temp_c       = t;
+  data.pressure_hpa = p;
+  data.valid        = true;
+}
+
+Bmp280Data BmpDriver_Get() {
+  Bmp280Data d = data;
+  // Dado velho demais (sensor caiu) nao vai pro JSON como se fosse atual
+  if (d.valid && (millis() - lastGoodMs) > BMP_STALE_MS) d.valid = false;
+  return d;
+}

@@ -5,6 +5,35 @@
 #include "../lib/Pinout.h"
 
 // =====================================================================
+// AJUSTES
+// =====================================================================
+#ifndef RFID_DEBUG
+  #define RFID_DEBUG 1               // 1 = avisa na Serial (USB) quando o chip e re-iniciado
+#endif
+
+// 1 = quando a tag sai do leitor por RFID_LOST_TIMEOUT_MS, o uid volta a ""
+// 0 = (padrao, comportamento antigo) o ultimo implemento lido continua valendo
+#ifndef RFID_CLEAR_ON_REMOVAL
+  #define RFID_CLEAR_ON_REMOVAL 0
+#endif
+
+static const uint32_t RFID_SCAN_INTERVAL_MS   = 40;    // pausa entre varreduras (so no estado ocioso)
+static const uint32_t RFID_HEALTH_INTERVAL_MS = 500;   // confere se o MFRC522 ainda esta configurado
+static const uint32_t RFID_LOST_TIMEOUT_MS    = 1500;  // sem resposta por esse tempo = tag removida
+
+// Ganho/potencia da antena. O MFRC522 e alimentado pelo 3V3 do Mega (so ~50 mA);
+// se o leitor "morrer" quando os motores partem, reduza GSN/CWGSP (ex.: 0x88 / 0x20).
+#ifndef RFID_RXGAIN
+  #define RFID_RXGAIN 0x70           // ganho de recepcao 48 dB (maximo)
+#endif
+#ifndef RFID_GSN
+  #define RFID_GSN    0xF8
+#endif
+#ifndef RFID_CWGSP
+  #define RFID_CWGSP  0x3F
+#endif
+
+// =====================================================================
 // CADASTRO DOS 3 IMPLEMENTOS (substitua pelos UIDs reais das tags)
 // =====================================================================
 static const char* UID_ROCADEIRA = "E6 FF EF 73";  // Tag 1 = Roçadeira
@@ -32,6 +61,10 @@ static const char* UID_REBOQUE   = "XX XX XX XX";  // Tag 3 = Reboque
 #define REG_TPRESC    0x2B
 #define REG_TRELOAD_H 0x2C
 #define REG_TRELOAD_L 0x2D
+#define REG_VERSION   0x37
+
+// Comandos ISO14443-A
+#define PICC_WUPA     0x52   // acorda tag IDLE *e* tag em HALT (REQA 0x26 nao acorda HALT)
 
 // Estados da máquina não-bloqueante
 enum RfidState : uint8_t {
@@ -48,11 +81,10 @@ static RfidData  data;
 static RfidState state        = ST_IDLE;
 static uint32_t  stateStartMs = 0;
 static byte      uidBuf[5]    = {0};
-static char      lastUid[16]  = "";
-static uint32_t  lastReadMs   = 0;
-
-// Cooldown para não disparar bip/JSON repetidamente enquanto a tag passa
-static const uint32_t SAME_TAG_COOLDOWN_MS = 1200;
+static uint32_t  lastScanMs   = 0;
+static uint32_t  lastHealthMs = 0;
+static uint32_t  lastSeenMs   = 0;      // ultima vez que uma tag respondeu
+static bool      present      = false;  // tem tag no campo agora?
 
 // ---------------------------------------------------------------------
 // SPI rápido por porta direta no Mega 2560 (mesmos pinos do Pinout.h:
@@ -188,6 +220,58 @@ static void setImplemento(ImplementoTipo tipo, const char* nome, bool ok) {
 // ---------------------------------------------------------------------
 // Funções públicas
 // ---------------------------------------------------------------------
+// Reset físico + configuração do MFRC522. Usada no boot e na recuperação.
+static void chipReset() {
+  digitalWrite(PIN_RFID_RST, LOW);
+  delay(5);
+  digitalWrite(PIN_RFID_RST, HIGH);
+  delay(30);                       // oscilador estabilizar
+}
+
+static void chipConfigure() {
+  // Timer interno do MFRC522: ~4 ms de timeout (evita travas longas)
+  writeReg(REG_TMODE,     0x80);
+  writeReg(REG_TPRESC,    0xA9);
+  writeReg(REG_TRELOAD_H, 0x00);
+  writeReg(REG_TRELOAD_L, 0xA0);
+
+  writeReg(REG_TXASK,     0x40);  // 100% ASK
+  writeReg(REG_MODE,      0x3D);  // CRC preset 0x6363
+
+  // --- AJUSTE DE ALCANCE DA ANTENA (ver RFID_RXGAIN / RFID_GSN / RFID_CWGSP) ---
+  writeReg(REG_RFCFG,     RFID_RXGAIN);
+  writeReg(REG_GSN,       RFID_GSN);
+  writeReg(REG_CWGSP,     RFID_CWGSP);
+
+  // Liga a antena (TX1 e TX2)
+  byte tx = readReg(REG_TXCONTROL);
+  if ((tx & 0x03) != 0x03) {
+    writeReg(REG_TXCONTROL, tx | 0x03);
+  }
+}
+
+// O MFRC522 pode "esquecer" a configuração (queda de tensão no 3V3 quando os
+// motores partem, ruído, mau contato). Aí ele para de ler SEM dar erro nenhum.
+// Conferimos um registrador que o reset zera e a antena: se mudou, reinicia.
+static bool chipHealthy() {
+  byte ver = readReg(REG_VERSION);
+  if (ver == 0x00 || ver == 0xFF) return false;              // sem resposta no SPI
+  if (readReg(REG_TMODE) != 0x80) return false;              // voltou ao padrão de fábrica
+  if ((readReg(REG_TXCONTROL) & 0x03) != 0x03) return false; // antena desligada
+  return true;
+}
+
+static void chipRecover() {
+#if RFID_DEBUG
+  Serial.println(F("[RFID] leitor parou de responder/perdeu a config -> reiniciando MFRC522"));
+#endif
+  chipReset();
+  chipConfigure();
+}
+
+// ---------------------------------------------------------------------
+// Funções públicas
+// ---------------------------------------------------------------------
 void RfidDriver_Init() {
   pinMode(PIN_RFID_SS,   OUTPUT);
   pinMode(PIN_RFID_SCK,  OUTPUT);
@@ -198,45 +282,50 @@ void RfidDriver_Init() {
   ssHigh();
   digitalWrite(PIN_RFID_SCK, LOW);
 
-  // Reset físico + soft reset
-  digitalWrite(PIN_RFID_RST, LOW);
-  delay(10);
-  digitalWrite(PIN_RFID_RST, HIGH);
-  delay(50);
-  writeReg(REG_COMMAND, 0x0F);
-  delay(50);
+  chipReset();
+  chipConfigure();
 
-  // Timer interno do MFRC522: ~4 ms de timeout (evita travas longas)
-  writeReg(REG_TMODE,     0x80);
-  writeReg(REG_TPRESC,    0xA9);
-  writeReg(REG_TRELOAD_H, 0x00);
-  writeReg(REG_TRELOAD_L, 0xA0);
-
-  writeReg(REG_TXASK,     0x40);  // 100% ASK
-  writeReg(REG_MODE,      0x3D);  // CRC preset 0x6363
-
-  // --- AJUSTE DE ALCANCE MÁXIMO DA ANTENA ---
-  writeReg(REG_RFCFG,     0x70);  // Ganho máximo de recepção: 48 dB (padrão era 33 dB)
-  writeReg(REG_GSN,       0xF8);  // Máxima condutância de saída TX
-  writeReg(REG_CWGSP,     0x3F);  // Potência máxima contínua da portadora
-
-  // Liga a antena (TX1 e TX2)
-  byte tx = readReg(REG_TXCONTROL);
-  if ((tx & 0x03) != 0x03) {
-    writeReg(REG_TXCONTROL, tx | 0x03);
-  }
+#if RFID_DEBUG
+  Serial.print(F("[RFID] MFRC522 versao = 0x"));
+  Serial.println(readReg(REG_VERSION), HEX);
+#endif
 
   setImplemento(IMPLEMENTO_NENHUM, "Nenhum", false);
   strcpy(data.uid, "00 00 00 00");
-  state = ST_IDLE;
+  state        = ST_IDLE;
+  present      = false;
+  lastScanMs   = millis();
+  lastHealthMs = millis();
+  lastSeenMs   = millis();
 }
 
 bool RfidDriver_Update() {
   switch (state) {
     case ST_IDLE: {
-      byte reqa = 0x26;
-      writeReg(REG_COLL, 0x80);
-      startTransceive(&reqa, 1, 0x07);
+      uint32_t now = millis();
+      if (now - lastScanMs < RFID_SCAN_INTERVAL_MS) return false;
+      lastScanMs = now;
+
+      // Vigia: reinicia o chip se ele perdeu a configuração
+      if (now - lastHealthMs >= RFID_HEALTH_INTERVAL_MS) {
+        lastHealthMs = now;
+        if (!chipHealthy()) chipRecover();
+      }
+
+      // Tag sumiu do campo?
+      if (present && (now - lastSeenMs >= RFID_LOST_TIMEOUT_MS)) {
+        present = false;
+#if RFID_CLEAR_ON_REMOVAL
+        setImplemento(IMPLEMENTO_NENHUM, "Nenhum", false);
+        strcpy(data.uid, "00 00 00 00");
+#endif
+      }
+
+      // WUPA (e não REQA): a tag fica em HALT depois de lida, e só o WUPA a acorda.
+      // Com REQA a mesma tag só era relida se saísse do campo -> "parou de ler".
+      byte wupa = PICC_WUPA;
+      writeReg(REG_COLL, readReg(REG_COLL) & ~0x80);
+      startTransceive(&wupa, 1, 0x07);
       state = ST_WAIT_REQA;
       return false;
     }
@@ -300,19 +389,19 @@ bool RfidDriver_Update() {
       startCalcCRC(haltCmd, 2);
       state = ST_WAIT_HALT_CRC;
 
-      // Formata UID e verifica cooldown para evitar disparos duplicados
+      // Formata o UID
       char novoUid[16];
       snprintf(novoUid, sizeof(novoUid), "%02X %02X %02X %02X",
                uidBuf[0], uidBuf[1], uidBuf[2], uidBuf[3]);
 
+      // A tag é relida a cada varredura (WUPA). Só é "tag nova" (bip + JSON
+      // imediato) se não havia tag no campo ou se o UID mudou.
       uint32_t now = millis();
-      if (strcmp(novoUid, lastUid) == 0 && (now - lastReadMs < SAME_TAG_COOLDOWN_MS)) {
-        lastReadMs = now;
-        return false;
-      }
+      bool mesmaTag = present && strcmp(novoUid, data.uid) == 0;
+      present    = true;
+      lastSeenMs = now;
+      if (mesmaTag) return false;
 
-      strcpy(lastUid, novoUid);
-      lastReadMs = now;
       strcpy(data.uid, novoUid);
 
       if      (strcmp(data.uid, UID_ROCADEIRA) == 0) setImplemento(IMPLEMENTO_1, "Rocadeira", true);
